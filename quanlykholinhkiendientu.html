@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quản lý kho linh kiện điện tử bằng QR</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+:root{--bg:#f3f6fb;--card:#fff;--ink:#172033;--muted:#64748b;--blue:#2563eb;--line:#dbe3ef;--red:#dc2626}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{background:#14213d;color:#fff;padding:22px max(18px,calc((100% - 1180px)/2))}
+header h1{margin:0;font-size:24px}header p{margin:5px 0 0;color:#cbd5e1}
+main{max-width:1180px;margin:22px auto;padding:0 16px}.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+input,select,button{font:inherit;border-radius:9px;padding:10px 12px;border:1px solid var(--line)}
+input,select{background:#fff;min-width:0}button{cursor:pointer;background:var(--blue);color:white;border:0;font-weight:600}
+button.secondary{background:#e8eef9;color:#1e3a8a}button.danger{background:#fee2e2;color:#991b1b}
+button:disabled{opacity:.5;cursor:not-allowed}
+.search{flex:1;min-width:230px}.layout{display:grid;grid-template-columns:minmax(280px,390px) 1fr;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 4px 18px #17203308}
+h2{font-size:18px;margin:0 0 14px}.formgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.field{display:flex;flex-direction:column;gap:4px}.field.full{grid-column:1/-1}.field label{font-size:13px;color:var(--muted);font-weight:600}
+.field input{width:100%}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:610px}th,td{text-align:left;padding:11px 9px;border-bottom:1px solid var(--line);vertical-align:middle}th{font-size:12px;text-transform:uppercase;color:var(--muted);letter-spacing:.04em}td small{color:var(--muted)}
+.loc{font-weight:650;color:#1d4ed8}.empty{text-align:center;color:var(--muted);padding:28px}
+#qrModal{display:none;position:fixed;inset:0;background:#0f172a99;z-index:5;align-items:center;justify-content:center;padding:16px}
+.modal{background:white;border-radius:16px;padding:22px;max-width:420px;width:100%;text-align:center;max-height:90vh;overflow:auto}
+#qrcode{display:flex;justify-content:center;margin:16px auto}#reader{width:100%;max-width:420px;margin:12px auto}
+.hint{font-size:13px;color:var(--muted)}.stats{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}.stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px}.stat b{font-size:20px;display:block}
+footer{max-width:1180px;margin:16px auto 32px;padding:0 16px;color:var(--muted);font-size:13px}
+@media(max-width:800px){.layout{grid-template-columns:1fr}.formgrid{grid-template-columns:1fr 1fr}}
+@media(max-width:450px){.formgrid{grid-template-columns:1fr}.field.full{grid-column:auto}}
+@media print{body *{visibility:hidden}#qrModal,#qrModal *{visibility:visible}#qrModal{display:flex!important;position:absolute;background:white;inset:0}.modal{box-shadow:none}}
+</style>
+</head>
+<body>
+<header><h1>Quản lý kho linh kiện điện tử</h1><p>Tra cứu vị trí linh kiện bằng mã hàng hoặc quét mã QR.</p></header>
+<main>
+  <div class="stats">
+    <div class="stat"><b id="totalItems">0</b><small>Mã linh kiện</small></div>
+    <div class="stat"><b id="totalQty">0</b><small>Tổng số lượng</small></div>
+  </div>
+  <div class="card" style="margin-bottom:14px">
+    <h2>Địa chỉ website dùng trong mã QR</h2>
+    <div class="field">
+      <label for="siteUrl">Đường dẫn website đã đăng tải phần mềm</label>
+      <input id="siteUrl" placeholder="https://ten-cua-hang.example/kho-linh-kien.html">
+    </div>
+    <p class="hint">QR dạng liên kết sẽ mở website trên điện thoại và tra cứu mã linh kiện. Bạn cần đăng tải file HTML lên hosting/website trước, sau đó nhập địa chỉ công khai tại đây. Nếu để trống, phần mềm dùng QR nội bộ PART:mã-linh-kiện.</p>
+    <div class="actions"><button type="button" class="secondary" onclick="saveSiteUrl()">Lưu địa chỉ website</button></div>
+  </div>
+  <div class="toolbar">
+    <input id="search" class="search" placeholder="Nhập mã / tên linh kiện / vị trí để tìm..." oninput="render()">
+    <button onclick="openScanner()">Quét QR bằng camera</button>
+    <button class="secondary" onclick="document.getElementById('importFile').click()">Nhập dữ liệu</button>
+    <button class="secondary" onclick="exportData()">Xuất dữ liệu</button>
+    <button class="secondary" onclick="printAllQR()">In QR toàn bộ kho</button>
+    <input id="importFile" type="file" accept="application/json" hidden onchange="importData(event)">
+  </div>
+  <div class="layout">
+    <section class="card">
+      <h2 id="formTitle">Thêm linh kiện mới</h2>
+      <form id="partForm">
+        <div class="formgrid">
+          <div class="field"><label for="code">Mã linh kiện *</label><input id="code" required placeholder="VD: RES-10K"></div>
+          <div class="field"><label for="name">Tên linh kiện *</label><input id="name" required placeholder="Điện trở 10kΩ"></div>
+          <div class="field"><label for="category">Nhóm linh kiện</label><input id="category" placeholder="Điện trở, IC, tụ..."></div>
+          <div class="field"><label for="qty">Số lượng</label><input id="qty" type="number" min="0" value="1"></div>
+          <div class="field"><label for="zone">Khu vực</label><input id="zone" placeholder="Khu A"></div>
+          <div class="field"><label for="shelf">Kệ</label><input id="shelf" placeholder="Kệ 02"></div>
+          <div class="field"><label for="drawer">Ngăn / tầng</label><input id="drawer" placeholder="Ngăn 05"></div>
+          <div class="field"><label for="box">Hộp / khay</label><input id="box" placeholder="Hộp B3"></div>
+          <div class="field full"><label for="note">Ghi chú / thông số</label><input id="note" placeholder="Điện áp, công suất, package..."></div>
+        </div>
+        <div class="actions">
+          <button type="submit">Lưu linh kiện</button>
+          <button type="button" class="secondary" onclick="resetForm()">Làm mới</button>
+        </div>
+      </form>
+      <p class="hint">* Mã linh kiện phải là duy nhất. Mỗi mã sẽ có một QR riêng, chứa mã để tra cứu vị trí.</p>
+    </section>
+    <section class="card">
+      <h2>Danh sách linh kiện</h2>
+      <div class="tablewrap"><table><thead><tr><th>Mã / Tên</th><th>Vị trí lưu trữ</th><th>SL</th><th>Thao tác</th></tr></thead><tbody id="partsBody"></tbody></table></div>
+      <div id="empty" class="empty">Chưa có dữ liệu. Hãy thêm linh kiện đầu tiên.</div>
+    </section>
+  </div>
+</main>
+<footer>Dữ liệu được lưu trên trình duyệt của thiết bị này (LocalStorage). Hãy thường xuyên dùng “Xuất dữ liệu” để sao lưu hoặc chuyển sang máy khác.</footer>
+
+<div id="qrModal">
+ <div class="modal">
+  <h2 id="modalTitle">Mã QR linh kiện</h2>
+  <div id="qrcode"></div>
+  <div id="modalInfo"></div>
+  <div class="actions" style="justify-content:center">
+   <button onclick="downloadCurrentQR()">Tải QR PNG</button>
+   <button class="secondary" onclick="window.print()">In nhãn QR</button>
+   <button class="secondary" onclick="closeModal()">Đóng</button>
+  </div>
+ </div>
+</div>
+
+<script>
+const STORE_KEY='electronic_parts_inventory_v1';
+let parts=JSON.parse(localStorage.getItem(STORE_KEY)||'[]');
+let editingCode=null, scanner=null;
+const $=id=>document.getElementById(id);
+const fields=['code','name','category','qty','zone','shelf','drawer','box','note'];
+function save(){localStorage.setItem(STORE_KEY,JSON.stringify(parts));render();}
+function locationText(p){return [p.zone,p.shelf,p.drawer,p.box].filter(Boolean).join(' → ')||'Chưa xác định vị trí';}
+function render(){
+ const q=$('search').value.trim().toLowerCase();
+ const list=parts.filter(p=>[p.code,p.name,p.category,p.zone,p.shelf,p.drawer,p.box,p.note].join(' ').toLowerCase().includes(q));
+ $('partsBody').innerHTML=list.map(p=>`<tr>
+ <td><b>${esc(p.code)}</b><br>${esc(p.name)}<br><small>${esc(p.category||'')}</small></td>
+ <td class="loc">${esc(locationText(p))}</td><td>${Number(p.qty)||0}</td>
+ <td><button class="secondary" onclick="showQR('${encodeURIComponent(p.code)}')">QR</button> <button class="secondary" onclick="editPart('${encodeURIComponent(p.code)}')">Sửa</button> <button class="danger" onclick="deletePart('${encodeURIComponent(p.code)}')">Xóa</button></td>
+ </tr>`).join('');
+ $('empty').style.display=list.length?'none':'block';
+ $('totalItems').textContent=parts.length;
+ $('totalQty').textContent=parts.reduce((s,p)=>s+(Number(p.qty)||0),0);
+}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function resetForm(){ $('partForm').reset();$('qty').value=1;editingCode=null;$('formTitle').textContent='Thêm linh kiện mới';$('code').disabled=false;}
+$('partForm').addEventListener('submit',e=>{
+ e.preventDefault();
+ const p={};fields.forEach(f=>p[f]=$(f).value.trim());p.qty=Math.max(0,Number(p.qty)||0);
+ if(!p.code||!p.name){alert('Vui lòng nhập mã và tên linh kiện.');return;}
+ const duplicate=parts.some(x=>x.code.toLowerCase()===p.code.toLowerCase()&&x.code!==editingCode);
+ if(duplicate){alert('Mã linh kiện này đã tồn tại. Hãy dùng mã khác.');return;}
+ if(editingCode){const i=parts.findIndex(x=>x.code===editingCode);if(i>=0)parts[i]=p;}
+ else parts.push(p);
+ save();resetForm();
+});
+function editPart(encoded){const code=decodeURIComponent(encoded),p=parts.find(x=>x.code===code);if(!p)return;
+ fields.forEach(f=>$(f).value=p[f]??'');editingCode=code;$('code').disabled=true;$('formTitle').textContent='Chỉnh sửa linh kiện';window.scrollTo({top:0,behavior:'smooth'});}
+function deletePart(encoded){const code=decodeURIComponent(encoded);if(confirm('Xóa linh kiện '+code+' khỏi danh sách?')){parts=parts.filter(p=>p.code!==code);save();if(editingCode===code)resetForm();}}
+function getSiteUrl(){return localStorage.getItem('electronic_parts_site_url')||'';}
+function saveSiteUrl(){
+ const value=$('siteUrl').value.trim();
+ if(value){
+  try{const u=new URL(value);if(!['http:','https:'].includes(u.protocol))throw new Error();localStorage.setItem('electronic_parts_site_url',u.href);}
+  catch(e){alert('Vui lòng nhập địa chỉ website hợp lệ, bắt đầu bằng https:// hoặc http://');return;}
+ }else localStorage.removeItem('electronic_parts_site_url');
+ alert('Đã lưu địa chỉ website cho mã QR.');
+}
+function qrPayload(code){
+ const base=getSiteUrl();
+ if(!base)return 'PART:'+code;
+ const u=new URL(base);
+ u.searchParams.set('code',code);
+ return u.href;
+}
+function qrPayloadForPrint(code){return qrPayload(code);}
+function showQR(encoded){
+ const code=decodeURIComponent(encoded),p=parts.find(x=>x.code===code);if(!p)return;
+ $('modalTitle').textContent='Mã QR: '+p.code;
+ $('modalInfo').innerHTML='<b>'+esc(p.name)+'</b><br>'+esc(locationText(p))+'<br>Số lượng: '+(Number(p.qty)||0);
+ $('qrcode').innerHTML='';
+ if(typeof QRCode==='undefined'){alert('Không tải được thư viện tạo QR. Hãy kiểm tra kết nối Internet rồi tải lại trang.');return;}
+ new QRCode($('qrcode'),{text:qrPayload(p.code),width:220,height:220,correctLevel:QRCode.CorrectLevel.M});
+ $('qrModal').style.display='flex';
+}
+function downloadCurrentQR(){
+ const canvas=$('qrcode').querySelector('canvas');
+ const img=$('qrcode').querySelector('img');
+ let dataUrl='';
+ if(canvas) dataUrl=canvas.toDataURL('image/png');
+ else if(img) dataUrl=img.src;
+ if(!dataUrl){alert('Chưa có mã QR để xuất.');return;}
+ const code=$('modalTitle').textContent.replace('Mã QR: ','').trim()||'linh-kien';
+ const a=document.createElement('a');
+ a.href=dataUrl;
+ a.download='QR-'+code.replace(/[^a-zA-Z0-9_-]/g,'_')+'.png';
+ document.body.appendChild(a);a.click();a.remove();
+}
+function closeModal(){$('qrModal').style.display='none';}
+async function openScanner(){
+ if(!window.Html5Qrcode){alert('Không tải được thư viện quét QR. Hãy kiểm tra kết nối Internet.');return;}
+ $('modalTitle').textContent='Quét mã QR linh kiện';$('modalInfo').innerHTML='<div id="reader"></div><p class="hint">Đưa mã QR vào khung camera. Trình duyệt cần được cấp quyền camera và thường phải chạy qua HTTPS hoặc localhost.</p>';
+ $('qrcode').innerHTML='';$('qrModal').style.display='flex';
+ scanner=new Html5Qrcode('reader');
+ try{
+  await scanner.start({facingMode:'environment'},{fps:10,qrbox:{width:230,height:230}},async decoded=>{
+   let code=decoded;
+   try{
+    const u=new URL(decoded);
+    code=u.searchParams.get('code')||decoded;
+   }catch(e){}
+   if(code.startsWith('PART:'))code=code.slice(5);
+   await stopScanner();
+   const p=parts.find(x=>x.code.toLowerCase()===code.trim().toLowerCase());
+   if(p){$('modalTitle').textContent='Đã tìm thấy: '+p.code;$('modalInfo').innerHTML='<b>'+esc(p.name)+'</b><p class="loc">'+esc(locationText(p))+'</p>Số lượng: '+(Number(p.qty)||0)+'<br><span class="hint">Nhóm: '+esc(p.category||'—')+'<br>Ghi chú: '+esc(p.note||'—')+'</span>';}
+   else{$('modalTitle').textContent='Không tìm thấy linh kiện';$('modalInfo').textContent='Mã đọc được: '+code+' — mã này chưa có trong kho.';}
+  });
+ }catch(err){$('modalInfo').innerHTML='<p>Không mở được camera. Hãy cấp quyền camera, dùng HTTPS/localhost và thử lại.</p><p class="hint">'+esc(err)+'</p>';}
+}
+async function stopScanner(){if(scanner){try{if(scanner.isScanning)await scanner.stop();await scanner.clear();}catch(e){}scanner=null;}}
+$('qrModal').addEventListener('click',e=>{if(e.target===$('qrModal')){stopScanner();closeModal();}});
+const originalClose=closeModal;
+window.closeModal=async function(){await stopScanner();originalClose();};
+function printAllQR(){
+ if(!parts.length){alert('Kho chưa có linh kiện để in QR.');return;}
+ if(typeof QRCode==='undefined'){alert('Không tải được thư viện tạo QR. Hãy kiểm tra kết nối Internet.');return;}
+ const win=window.open('','_blank');
+ if(!win){alert('Trình duyệt đã chặn cửa sổ in. Hãy cho phép pop-up rồi thử lại.');return;}
+ const labels=parts.map((p,i)=>`<div class="label">
+   <div class="code">${esc(p.code)}</div><div class="name">${esc(p.name)}</div>
+   <div class="place">${esc(locationText(p))}</div>
+   <div id="qr${i}" class="qr"></div>
+ </div>`).join('');
+ win.document.write(`<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><title>Tem QR linh kiện</title>
+ <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"><\/script>
+ <style>body{font:12px Arial;margin:10mm}.sheet{display:grid;grid-template-columns:repeat(3,1fr);gap:5mm}
+ .label{border:1px dashed #777;padding:4mm;text-align:center;break-inside:avoid;min-height:43mm}
+ .code{font-weight:bold;font-size:14px}.name{margin:3px 0}.place{font-size:10px;color:#333}
+ .qr{display:flex;justify-content:center;margin-top:4px}.qr img{width:105px;height:105px}
+ @media print{button{display:none}}</style></head><body><button onclick="window.print()">In toàn bộ nhãn QR</button>
+ <div class="sheet">${labels}</div><script>
+ const items=${JSON.stringify(parts.map(p=>p.code))};
+ items.forEach((code,i)=>new QRCode(document.getElementById('qr'+i),{text:qrPayloadForPrint(code),width:105,height:105,correctLevel:QRCode.CorrectLevel.M}));
+ <\/script></body></html>`);
+ win.document.close();
+}
+function exportData(){
+ const blob=new Blob([JSON.stringify(parts,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download='du-lieu-kho-linh-kien.json';a.click();URL.revokeObjectURL(url);
+}
+function importData(event){
+ const file=event.target.files[0];if(!file)return;
+ const reader=new FileReader();reader.onload=()=>{
+  try{const data=JSON.parse(reader.result);if(!Array.isArray(data))throw new Error('Sai định dạng');
+   const map=new Map(parts.map(p=>[p.code.toLowerCase(),p]));
+   data.forEach(p=>{if(p.code&&p.name)map.set(String(p.code).toLowerCase(),p);});
+   parts=Array.from(map.values());save();alert('Đã nhập dữ liệu thành công.');
+  }catch(e){alert('Không thể nhập file JSON.');}
+  event.target.value='';
+ };reader.readAsText(file);
+}
+if($('siteUrl'))$('siteUrl').value=getSiteUrl();
+render();
+(function openPartFromLink(){
+ const params=new URLSearchParams(location.search);
+ const code=params.get('code');
+ if(!code)return;
+ const p=parts.find(x=>x.code.toLowerCase()===code.toLowerCase());
+ if(p){
+  $('search').value=p.code;render();
+  $('modalTitle').textContent='Linh kiện: '+p.code;
+  $('modalInfo').innerHTML='<b>'+esc(p.name)+'</b><p class="loc">'+esc(locationText(p))+'</p>Số lượng: '+(Number(p.qty)||0)+'<br><span class="hint">Nhóm: '+esc(p.category||'—')+'<br>Ghi chú: '+esc(p.note||'—')+'</span>';
+  $('qrcode').innerHTML='';$('qrModal').style.display='flex';
+ }else{
+  $('search').value=code;render();
+  alert('Không tìm thấy mã linh kiện '+code+' trên dữ liệu của thiết bị này. Hãy đảm bảo website dùng chung cơ sở dữ liệu kho.');
+ }
+})();
+</script>
+</body>
+</html>
